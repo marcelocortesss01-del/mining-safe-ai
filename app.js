@@ -1,16 +1,422 @@
-const $=id=>document.getElementById(id), names=['Casco','Guantes','Lentes','Chaleco','Bototos'], thresholds=[.30,.25,.30,.35,.22], video=$('video'), canvas=$('overlay'), ctx=canvas.getContext('2d'), work=document.createElement('canvas');work.width=work.height=640;const wc=work.getContext('2d',{willReadFrequently:true});let session,stream,running=false,busy=false,records=[],db,latest=[],epoch=0;
-function status(t){$('status').textContent=t}function matrix(boxes){latest=boxes;let n=0;$('matrix').replaceChildren(...names.map((name,i)=>{let p=Math.max(0,...boxes.filter(b=>b.c===i).map(b=>b.p));if(p)n++;let d=document.createElement('div');d.className='item';d.textContent=name;let s=document.createElement('strong');s.className=p?'yes':'no';s.textContent=p?'SÍ '+Math.round(p*100)+'%':'NO DETECTADO';d.append(s);return d}));$('count').textContent=`Detectados ${n}/5 • Registros ${records.length}/50`;}
-function openDB(){return new Promise((res,rej)=>{let r=indexedDB.open('mining-safe',1);r.onupgradeneeded=()=>r.result.createObjectStore('records');r.onsuccess=()=>{db=r.result;let q=db.transaction('records').objectStore('records').get('all');q.onsuccess=()=>{records=q.result||[];res()};q.onerror=rej};r.onerror=rej})}function save(){return new Promise((res,rej)=>{let t=db.transaction('records','readwrite');t.objectStore('records').put(records,'all');t.oncomplete=res;t.onerror=rej;t.onabort=rej})}
-function updateControls(){ $('repeat').disabled=!records.length||!running||busy;$('capture').disabled=!running||busy||records.length>=50;}
-function history(){ $('history').replaceChildren(...records.map((r,i)=>{let a=document.createElement('article'),h=document.createElement('h3'),p=document.createElement('p'),im=document.createElement('img');h.textContent=`${i+1}. ${r.student} — ${r.course}`;p.textContent=r.date+' | '+names.map((n,j)=>n+': '+(r.found[j]?'Sí':'No detectado')).join(' · ');im.src=r.photo;a.append(h,p,im);let note=document.createElement('p');note.textContent=r.reviewed?'Verificación manual docente: '+names.map((n,j)=>n+': '+(r.manual[j]?'Sí':'No')).join(' · '):'Pendiente de verificación docente';a.append(note);let btn=document.createElement('button');btn.textContent='Verificar manualmente';btn.onclick=async()=>{let values=[];for(let n of names)values.push(confirm('¿El docente confirma presencia de '+n+'? Aceptar = Sí; Cancelar = No'));r.manual=values;r.reviewed=true;await save();history()};a.append(btn);return a}));$('repeat').disabled=!records.length||!running||busy;$('capture').disabled=!running||busy||records.length>=50;matrix(latest)}
-function iou(a,b){let x=Math.max(a.x,b.x),y=Math.max(a.y,b.y),w=Math.max(0,Math.min(a.x+a.w,b.x+b.w)-x),h=Math.max(0,Math.min(a.y+a.h,b.y+b.h)-y);return w*h/(a.w*a.h+b.w*b.h-w*h||1)}
-let scores=[0,0,0,0,0], sector=0,capturing=false;
-async function inferOne(source){let W=source.videoWidth||source.width,H=source.videoHeight||source.height,s=Math.min(640/W,640/H),dx=(640-W*s)/2,dy=(640-H*s)/2;wc.fillStyle='#727272';wc.fillRect(0,0,640,640);wc.drawImage(source,dx,dy,W*s,H*s);let rgba=wc.getImageData(0,0,640,640).data,N=640*640,f=new Float32Array(N*3);for(let i=0;i<N;i++){f[i]=rgba[i*4]/255;f[N+i]=rgba[i*4+1]/255;f[2*N+i]=rgba[i*4+2]/255}let out=await session.run({[session.inputNames[0]]:new ort.Tensor('float32',f,[1,3,640,640])}),t=out[session.outputNames[0]],d=t.data,shape=t.dims;if(shape.length!==3||shape[1]!==18)throw Error('Salida inesperada '+shape);let k=shape[2],boxes=[];for(let i=0;i<k;i++){let c=0,p=0;for(let j=0;j<14;j++){let v=d[(4+j)*k+i];if(v>p){p=v;c=j}}c=[-1,0,-1,3,-1,-1,1,4,-1,-1,-1,2,-1,-1][c];if(c<0)continue;scores[c]=Math.max(scores[c],p);if(p<thresholds[c])continue;let w=d[2*k+i]/s,h=d[3*k+i]/s,x=(d[i]-dx)/s-w/2,y=(d[k+i]-dy)/s-h/2;if(![x,y,w,h].every(Number.isFinite)||w<=0||h<=0)continue;let x1=Math.max(0,x),y1=Math.max(0,y),x2=Math.min(W,x+w),y2=Math.min(H,y+h);if(x2>x1&&y2>y1)boxes.push({c,p,x:x1,y:y1,w:x2-x1,h:y2-y1})}boxes.sort((a,b)=>b.p-a.p);let kept=[];for(let b of boxes){if(!kept.some(a=>iou(a,b)>.55||(a.c===b.c&&iou(a,b)>.45)))kept.push(b);if(kept.length>=50)break}return kept}
-async function infer(source,full=false){scores=[0,0,0,0,0];let boxes=await inferOne(source);let W=source.videoWidth||source.width,H=source.videoHeight||source.height;let regions=[[0,0,.72,.72],[.28,0,.72,.72],[0,.28,.72,.72],[.28,.28,.72,.72],[.15,.15,.70,.70]];if(full||$('mode').value==='detail'){let chosen=full?regions:[regions[sector++%regions.length]];for(let [x,y,w,h] of chosen){let crop=document.createElement('canvas');crop.width=Math.round(W*w);crop.height=Math.round(H*h);let ox=Math.round(W*x),oy=Math.round(H*y);crop.getContext('2d').drawImage(source,ox,oy,crop.width,crop.height,0,0,crop.width,crop.height);let extra=await inferOne(crop);boxes.push(...extra.map(b=>({...b,x:b.x+ox,y:b.y+oy})));}}boxes.sort((a,b)=>b.p-a.p);let kept=[];for(let b of boxes){if(!kept.some(a=>iou(a,b)>.55||(a.c===b.c&&iou(a,b)>.45)))kept.push(b);if(kept.length>=50)break} $('diagnostic').textContent='Confianza máxima: '+names.map((n,i)=>n+' '+(scores[i]*100).toFixed(1)+'%').join(' | ');return kept}
-function draw(c,boxes){c.lineWidth=Math.max(2,c.canvas.width/300);c.font=`bold ${Math.max(14,c.canvas.width/45)}px system-ui`;for(let b of boxes){c.strokeStyle='#facc15';c.strokeRect(b.x,b.y,b.w,b.h);c.fillStyle='#facc15';c.fillText(names[b.c]+' '+Math.round(b.p*100)+'%',Math.max(0,b.x),Math.max(18,b.y-4))}}
-async function loop(token){if(!running||token!==epoch)return;if(!busy&&video.readyState>=2){busy=true;try{let start=performance.now(),b=await infer(video);if(token===epoch&&running){canvas.width=video.videoWidth;canvas.height=video.videoHeight;draw(ctx,b);matrix(b);status('EN VIVO • '+Math.round(performance.now()-start)+' ms por análisis')}}catch(e){status(e.message)}finally{busy=false;updateControls()}}if(running&&token===epoch)setTimeout(()=>loop(token),100)}
-$('start').onclick=async()=>{try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}},audio:false});video.srcObject=stream;await video.play();running=true;$('start').disabled=true;history();loop(++epoch)}catch(e){status('Cámara: '+e.message)}};$('stop').onclick=()=>{running=false;epoch++;stream?.getTracks().forEach(t=>t.stop());video.srcObject=null;ctx.clearRect(0,0,canvas.width,canvas.height);$('start').disabled=!session;history();status('Cámara detenida')};
-async function capture(replace){if(!running||capturing)return;capturing=true;if(!replace&&records.length>=50){capturing=false;return;}let token=++epoch;while(busy)await new Promise(r=>setTimeout(r,50));busy=true;history();try{for(let i=Number($('delay').value);i>0;i--){status('Captura en '+i+' s');await new Promise(r=>setTimeout(r,1000));if(!running||token!==epoch)return}let snap=document.createElement('canvas');snap.width=video.videoWidth;snap.height=video.videoHeight;snap.getContext('2d').drawImage(video,0,0);let b=await infer(snap,true);draw(snap.getContext('2d'),b);let r={student:$('student').value.trim()||'Estudiante '+(replace?records.length:records.length+1),course:$('course').value,date:new Date().toLocaleString('es-CL'),found:names.map((_,i)=>b.some(x=>x.c===i)),reviewed:false,photo:snap.toDataURL('image/jpeg',.75)};if(replace)records[records.length-1]=r;else records.push(r);await save();matrix(b);status('Registro guardado')}catch(e){status('Error: '+e.message)}finally{busy=false;capturing=false;history();if(running&&token===epoch)loop(token)}}
-$('test').onchange=async e=>{if(running||busy){status('Detén la cámara antes de probar una foto');return}if(!session||!e.target.files[0])return;busy=true;try{let im=await createImageBitmap(e.target.files[0]);let c=document.createElement('canvas');c.width=im.width;c.height=im.height;c.getContext('2d').drawImage(im,0,0);let b=await infer(c,true);draw(c.getContext('2d'),b);$('testPreview').src=c.toDataURL('image/jpeg',.8);matrix(b);status('Prueba de foto finalizada');im.close()}catch(err){status('Error: '+err.message)}finally{busy=false}};
-$('capture').onclick=()=>capture(false);$('repeat').onclick=()=>capture(true);$('pdf').onclick=()=>window.print();$('clear').onclick=async()=>{if(busy)return;if(confirm('¿Borrar todos los registros?')){records=[];await save();history()}};
-(async()=>{try{await openDB();history();if(!window.ort)throw Error('Motor ONNX no disponible');ort.env.wasm.numThreads=1;ort.env.wasm.wasmPaths='https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/';session=await ort.InferenceSession.create('./buildvision-hazards-v0.3.onnx?v=5',{executionProviders:['wasm']});status('Modelo cargado. Preparando recursos…');if('serviceWorker'in navigator){await navigator.serviceWorker.register('./sw.js?v=5');await navigator.serviceWorker.ready;status('Modelo cargado. Preparando copia offline…');let cache=await caches.open('mining-v5');await cache.addAll(['./','./index.html','./app.js?v=5','./manifest.json','./buildvision-hazards-v0.3.onnx?v=5','https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.js','https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort-wasm-simd-threaded.wasm','https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort-wasm-simd-threaded.mjs']);status('Recursos guardados. Prueba en modo avión.')} }catch(e){status('Aviso: '+e.message)}finally{if(session)$('start').disabled=false}})();
+import { InferenceEngine } from "inferencejs";
+import { jsPDF } from "jspdf";
+
+const MODEL = "ppe-detection-anyi0/3";
+const THRESHOLD = 0.35;
+const LIMIT = 50;
+const PPE = [
+  ["helmet", "Casco"],
+  ["glove", "Guantes"],
+  ["glass", "Gafas de seguridad"],
+  ["vest", "Chaleco reflectante"],
+  ["boots", "Botas de seguridad"]
+];
+const labels = new Map(PPE);
+const $ = (id) => document.getElementById(id);
+const video = $("video");
+const preview = $("preview");
+const overlay = preview.getContext("2d");
+const frame = document.createElement("canvas");
+const frameCtx = frame.getContext("2d");
+const engine = new InferenceEngine();
+const formatDate = new Intl.DateTimeFormat("es", {
+  dateStyle: "medium", timeStyle: "short"
+});
+
+let worker = null;
+let workerKey = "";
+let stream = null;
+let busy = false;
+let saving = false;
+let timer;
+let epoch = 0;
+let latest = null;
+
+function message(text) {
+  $("status").textContent = text;
+}
+
+function controls() {
+  $("start").disabled = busy || !!stream;
+  $("stop").disabled = !stream;
+  $("photo").disabled = busy || !!stream;
+  $("key").disabled = busy || !!stream;
+  $("save").disabled = saving || !latest;
+}
+
+function renderIndicators(result) {
+  $("score").textContent = result
+    ? `EPP detectado: ${result.score} % (${result.score / 20}/5)`
+    : "EPP detectado: —";
+  $("indicators").replaceChildren(...PPE.map(([key, label]) => {
+    const percent = result?.items.find((item) => item.key === key)?.percent ?? null;
+    const li = document.createElement("li");
+    li.className = !result ? "neutral" : percent === null ? "miss" : "ok";
+    const name = document.createElement("strong");
+    const detail = document.createElement("span");
+    name.textContent = label;
+    detail.textContent = !result ? "Sin evaluar"
+      : percent === null ? "No detectado" : `Detectado · ${percent} %`;
+    li.append(name, detail);
+    return li;
+  }));
+}
+
+function clearResult() {
+  latest = null;
+  overlay.clearRect(0, 0, preview.width, preview.height);
+  renderIndicators(null);
+  controls();
+}
+
+function readKey() {
+  const key = $("key").value.trim();
+  if (!/^rf_[A-Za-z0-9_-]+$/.test(key)) {
+    throw new Error("Ingrese una clave publicable válida de Roboflow.");
+  }
+  return key;
+}
+
+async function loadModel(key) {
+  if (worker !== null && key === workerKey) return;
+  message("Cargando modelo desde Roboflow…");
+  if (worker !== null) {
+    const previous = worker;
+    worker = null;
+    await engine.stopWorker(previous);
+  }
+  // Legacy alias: project slug + numeric version.
+  worker = await engine.startWorker("ppe-detection-anyi0", 3, key);
+  workerKey = key;
+}
+
+function drawDetections(predictions, capturedAt) {
+  if (!Array.isArray(predictions)) {
+    throw new Error("El modelo devolvió un formato inesperado.");
+  }
+  const width = frame.width, height = frame.height;
+  if (preview.width !== width || preview.height !== height) {
+    preview.width = width;
+    preview.height = height;
+  }
+  overlay.drawImage(frame, 0, 0);
+  const best = new Map();
+  const size = Math.max(13, Math.round(width / 42));
+  overlay.font = `bold ${size}px system-ui`;
+  overlay.lineWidth = Math.max(2, width / 280);
+
+  for (const p of predictions) {
+    const key = String(p.class ?? "").trim().toLowerCase();
+    const label = labels.get(key);
+    const { bbox, confidence } = p;
+    if (!label || !bbox || !Number.isFinite(confidence)
+        || confidence < THRESHOLD || confidence > 1) continue;
+
+    const { x, y, width: w, height: h } = bbox;
+    if (![x, y, w, h].every(Number.isFinite) || w <= 0 || h <= 0) continue;
+    const left = Math.max(0, x - w / 2);
+    const top = Math.max(0, y - h / 2);
+    const right = Math.min(width, x + w / 2);
+    const bottom = Math.min(height, y + h / 2);
+    if (right <= left || bottom <= top) continue;
+    best.set(key, Math.max(best.get(key) ?? 0, confidence));
+
+    overlay.strokeStyle = "#8affb1";
+    overlay.strokeRect(left, top, right - left, bottom - top);
+    const text = `${label} ${Math.round(confidence * 100)} %`;
+    const pad = 4;
+    const tagWidth = Math.min(width, overlay.measureText(text).width + pad * 2);
+    const tx = Math.max(0, Math.min(left, width - tagWidth));
+    const ty = Math.max(0, top - size - pad * 2);
+    overlay.fillStyle = "#10251b";
+    overlay.fillRect(tx, ty, tagWidth, size + pad * 2);
+    overlay.fillStyle = "#ffffff";
+    overlay.fillText(text, tx + pad, ty + size + 1, Math.max(1, tagWidth - pad * 2));
+  }
+
+  latest = {
+    capturedAt,
+    score: best.size * 20,
+    items: PPE.map(([key, label]) => ({
+      key, label, percent: best.has(key) ? Math.round(best.get(key) * 100) : null
+    }))
+  };
+  renderIndicators(latest);
+  controls();
+}
+
+async function analyze(source, token) {
+  const w = source.videoWidth ?? source.width;
+  const h = source.videoHeight ?? source.height;
+  if (!w || !h) throw new Error("No hay imagen para analizar.");
+  const scale = Math.min(1, 960 / Math.max(w, h));
+  frame.width = Math.max(1, Math.round(w * scale));
+  frame.height = Math.max(1, Math.round(h * scale));
+  frameCtx.drawImage(source, 0, 0, frame.width, frame.height);
+  const capturedAt = new Date().toISOString();
+  const bitmap = await createImageBitmap(frame);
+  try {
+    if (token !== epoch) return;
+    const predictions = await engine.infer(worker, bitmap, [
+      { scoreThreshold: THRESHOLD, iouThreshold: 0.5, maxNumBoxes: 50 }
+    ]);
+    if (token === epoch) drawDetections(predictions, capturedAt);
+  } finally {
+    bitmap.close();
+  }
+}
+
+function stopCamera() {
+  epoch++;
+  clearTimeout(timer);
+  stream?.getTracks().forEach((track) => track.stop());
+  stream = null;
+  video.srcObject = null;
+  controls();
+}
+
+async function loop(token) {
+  if (token !== epoch || !stream) return;
+  busy = true;
+  controls();
+  try {
+    if (video.readyState >= 2) await analyze(video, token);
+  } catch (error) {
+    if (token === epoch) {
+      stopCamera();
+      clearResult();
+      message(`Error al analizar la cámara: ${error.message}`);
+    }
+  } finally {
+    busy = false;
+    controls();
+  }
+  if (token === epoch && stream) {
+    timer = setTimeout(() => loop(token), 140);
+  }
+}
+
+$("start").onclick = async () => {
+  if (busy || stream) return;
+  const token = ++epoch;
+  busy = true;
+  clearResult();
+  try {
+    const key = readKey();
+    if (!navigator.mediaDevices?.getUserMedia) {
+      throw new Error("Abra la página HTTPS en Safari.");
+    }
+    message("Solicitando acceso a la cámara trasera…");
+    const camera = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: { ideal: "environment" }, width: { ideal: 960 } }
+    });
+    if (token !== epoch) {
+      camera.getTracks().forEach((track) => track.stop());
+      return;
+    }
+    stream = camera;
+    camera.getVideoTracks().forEach((track) => {
+      track.addEventListener("ended", () => {
+        if (stream !== camera) return;
+        stopCamera();
+        message("Se interrumpió la cámara. Puede volver a iniciarla.");
+      });
+    });
+    video.srcObject = stream;
+    controls();
+    await video.play();
+    if (token !== epoch) return;
+    await loadModel(key);
+    if (token === epoch) message("Cámara activa. Acerque el EPP pequeño a la lente.");
+  } catch (error) {
+    if (token === epoch) {
+      stopCamera();
+      message(`No se pudo iniciar: ${error.message}`);
+    }
+  } finally {
+    busy = false;
+    controls();
+    if (token === epoch && stream) loop(token);
+  }
+};
+
+$("stop").onclick = () => {
+  stopCamera();
+  message(latest
+    ? "Cámara detenida. Puede guardar el último fotograma analizado."
+    : "Cámara detenida.");
+};
+
+$("photo").onchange = async (event) => {
+  const file = event.target.files?.[0];
+  event.target.value = "";
+  if (!file || busy || stream) return;
+  const token = ++epoch;
+  busy = true;
+  clearResult();
+  let photo;
+  try {
+    const key = readKey();
+    photo = await createImageBitmap(file);
+    if (token !== epoch) return;
+    await loadModel(key);
+    if (token !== epoch) return;
+    await analyze(photo, token);
+    if (token === epoch) message("Fotografía analizada. Revise y guarde el resultado.");
+  } catch (error) {
+    if (token === epoch) {
+      message(`No se pudo analizar la foto: ${error.message}. Si es HEIC, pruebe con JPG o PNG.`);
+    }
+  } finally {
+    photo?.close();
+    busy = false;
+    controls();
+  }
+};
+
+let databasePromise;
+function database() {
+  if (!databasePromise) {
+    databasePromise = new Promise((resolve, reject) => {
+      const request = indexedDB.open("mining-safe-ai-ppe-demo", 1);
+      request.onupgradeneeded = () => {
+        request.result.createObjectStore("inspections", {
+          keyPath: "id", autoIncrement: true
+        });
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    }).catch((error) => {
+      databasePromise = null;
+      throw error;
+    });
+  }
+  return databasePromise;
+}
+
+async function writeRecord(record) {
+  const db = await database();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction("inspections", "readwrite");
+    const store = tx.objectStore("inspections");
+    store.add(record);
+    const keys = store.getAllKeys();
+    keys.onsuccess = () => {
+      const extra = Math.max(0, keys.result.length - LIMIT);
+      for (const id of keys.result.slice(0, extra)) store.delete(id);
+    };
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error ?? new Error("No se pudo guardar el registro."));
+  });
+}
+
+async function readRecords() {
+  const db = await database();
+  return new Promise((resolve, reject) => {
+    const request = db.transaction("inspections", "readonly")
+      .objectStore("inspections").getAll();
+    request.onsuccess = () => resolve(request.result.reverse());
+    request.onerror = () => reject(request.error);
+  });
+}
+
+function exportPDF(record) {
+  // The evidence JPEG is stored locally and supplied directly to the PDF.
+  const doc = new jsPDF({ unit: "mm", format: "a4" });
+  const margin = 16;
+  const contentWidth = 178;
+  doc.setFillColor(24, 35, 43);
+  doc.rect(0, 0, 210, 32, "F");
+  doc.setTextColor(255, 209, 102);
+  doc.setFontSize(22);
+  doc.text("MINING SAFE AI", margin, 15);
+  doc.setTextColor(255, 255, 255);
+  doc.setFontSize(11);
+  doc.text("Informe de inspección de EPP", margin, 24);
+
+  doc.setTextColor(24, 35, 43);
+  const student = doc.splitTextToSize(`Estudiante: ${record.student}`, contentWidth);
+  doc.text(student, margin, 44);
+  let y = 44 + student.length * 5;
+  doc.text(`Captura: ${formatDate.format(new Date(record.capturedAt))}`, margin, y);
+  doc.text(`Modelo: ${MODEL} · Umbral: 35 %`, margin, y += 6);
+  doc.text(`EPP detectado: ${record.score} % (${record.score / 20}/5)`, margin, y += 7);
+
+  y += 3;
+  for (const item of record.items) {
+    const detail = item.percent === null ? "No detectado" : `Detectado (${item.percent} %)`;
+    doc.text(`${item.label}: ${detail}`, margin, y += 6);
+  }
+  doc.setFontSize(9);
+  doc.text("El resultado indica detección visual, no certifica el uso correcto.", margin, y += 8);
+  doc.setFontSize(11);
+  doc.text("Evidencia fotográfica", margin, y += 9);
+
+  const scale = Math.min(contentWidth / record.width, (277 - y) / record.height);
+  doc.addImage(record.jpeg, "JPEG", margin, y + 4,
+    record.width * scale, record.height * scale);
+  doc.save(`MINING-SAFE-AI-${record.id}.pdf`);
+}
+
+async function renderHistory() {
+  const records = await readRecords();
+  const list = $("history");
+  if (!records.length) {
+    const li = document.createElement("li");
+    li.textContent = "No hay inspecciones guardadas.";
+    list.replaceChildren(li);
+    return;
+  }
+  list.replaceChildren(...records.map((record) => {
+    const li = document.createElement("li");
+    const text = document.createElement("span");
+    text.textContent = `${record.student} · ${formatDate.format(new Date(record.capturedAt))} · ${record.score} %`;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "Descargar PDF";
+    button.onclick = () => {
+      try {
+        exportPDF(record);
+      } catch (error) {
+        message(`No se pudo exportar el PDF: ${error.message}`);
+      }
+    };
+    li.append(text, button);
+    return li;
+  }));
+}
+
+$("save").onclick = async () => {
+  if (!latest || saving) return;
+  const student = $("student").value.trim();
+  if (!student) {
+    message("Ingrese el nombre del estudiante antes de guardar.");
+    $("student").focus();
+    return;
+  }
+  saving = true;
+  controls();
+  try {
+    // Snapshot the score and annotated image together before the next frame.
+    const jpeg = preview.toDataURL("image/jpeg", 0.78);
+    if (!jpeg.startsWith("data:image/jpeg")) throw new Error("No se pudo capturar la evidencia.");
+    await writeRecord({
+      student, ...latest, jpeg, width: preview.width, height: preview.height
+    });
+    message("Inspección guardada. Descargue el PDF desde el historial.");
+    await renderHistory().catch(() => {
+      message("Inspección guardada, pero no se pudo actualizar el historial.");
+    });
+  } catch (error) {
+    message(`No se pudo guardar: ${error.message}`);
+  } finally {
+    saving = false;
+    controls();
+  }
+};
+
+window.addEventListener("pagehide", stopCamera);
+renderIndicators(null);
+controls();
+renderHistory().catch(() => message("El historial local no está disponible en esta sesión."));

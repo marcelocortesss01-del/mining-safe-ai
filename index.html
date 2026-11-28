@@ -1,1 +1,110 @@
-<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="theme-color" content="#0b1220"><link rel="manifest" href="manifest.json"><title>MINING SAFE AI</title><style>*{box-sizing:border-box}body{background:#0b1220;color:#eee;font:16px system-ui;margin:auto;padding:16px;max-width:700px}h1{font-size:24px;margin:0}small{color:#aab8ca}b{color:#facc15}button,input,select{font:inherit;border:0;border-radius:8px;padding:12px;margin:4px 0;background:#243449;color:white}button{cursor:pointer}button:disabled{opacity:.4}#capture{background:#facc15;color:#111;font-weight:bold;width:100%}#stage{position:relative;background:#000;margin:12px 0}video{width:100%;display:block}#overlay{position:absolute;inset:0;width:100%;height:100%}.item{display:flex;justify-content:space-between;background:#172333;padding:10px;margin:4px 0;border-radius:6px}.yes{color:#4ade80}.no{color:#fb7185}#status{padding:10px;background:#172333}article{border-bottom:1px solid #445;padding:10px}article img{width:100%;max-width:300px}input{width:100%}@media print{body{background:white;color:black}header,#controls,#stage,#matrix,#status{display:none}article{break-inside:avoid}}</style><header><h1>⬡ MINING SAFE <b>AI</b></h1><small>INDUSTRIAL SAFETY • MOBILE OFFLINE PRO V5</small></header><p id="status">Preparando sistema…</p><section id="controls"><button id="start" disabled>Activar cámara</button> <button id="stop">Detener</button><input id="student" placeholder="Nombre o código del estudiante"><input id="course" placeholder="Curso o sección"><label>Temporizador <select id="delay"><option>0</option><option>5</option><option selected>10</option><option>15</option><option>20</option></select> s</label> <label>Modo <select id="mode"><option value="normal">Rápido</option><option value="detail" selected>Detallado</option></select></label></section><div id="stage"><video id="video" playsinline muted autoplay></video><canvas id="overlay"></canvas></div><div id="matrix"></div><p id="diagnostic" style="font-size:12px;color:#aab8ca">Esperando análisis del modelo…</p><section id="actions"><button id="capture" disabled>ANALIZAR ESTUDIANTE</button><button id="repeat" disabled>Repetir análisis</button> <button id="pdf">Imprimir / PDF</button> <button id="clear">Borrar historial</button><p id="count"></p></section><section id="testPanel"><details><summary>Diagnóstico: probar una fotografía</summary><input id="test" type="file" accept="image/*"><img id="testPreview" style="max-width:100%"></details></section><h2>Historial</h2><div id="history"></div><style>@media print{#actions,#testPanel,#diagnostic{display:none}}</style><script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.js"></script><script src="app.js?v=5"></script></html>
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10171c">
+  <title>MINING SAFE AI | Inspección de EPP</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font: 16px/1.45 system-ui, sans-serif;
+      color: #edf3f7;
+      background: #10171c;
+      --yellow: #ffd166;
+      --panel: #18232b;
+      --border: #43535e;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { max-width: 58rem; margin: auto; padding: 1rem; }
+    header { border-left: .35rem solid var(--yellow); padding-left: 1rem; }
+    h1 { margin: .1rem 0; font-size: clamp(1.8rem, 6vw, 3rem); }
+    h2 { margin: 0 0 .7rem; }
+    .eyebrow { color: var(--yellow); letter-spacing: .12em; font-weight: 700; }
+    section { margin: 1rem 0; padding: 1rem; border: 1px solid var(--border);
+              border-radius: .75rem; background: var(--panel); }
+    .grid, .actions { display: flex; flex-wrap: wrap; gap: .65rem; }
+    .grid > label { flex: 1 1 15rem; }
+    label { display: block; }
+    input, button { font: inherit; min-height: 44px; }
+    input { width: 100%; margin: .25rem 0 .6rem; padding: .55rem;
+            border: 1px solid var(--border); border-radius: .4rem; }
+    button { padding: .5rem .85rem; border-radius: .4rem; cursor: pointer;
+             border: 1px solid var(--border); background: #293943; color: inherit; }
+    button.primary { background: var(--yellow); color: #151515; font-weight: 700; }
+    button:disabled { opacity: .5; cursor: default; }
+    #video { position: fixed; width: 1px; height: 1px; opacity: 0;
+             pointer-events: none; }
+    canvas { display: block; width: 100%; height: auto; background: #080c10;
+             border-radius: .4rem; }
+    #score { font-size: 1.25rem; font-weight: 700; margin: .8rem 0; }
+    #indicators { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+                  gap: .5rem; list-style: none; padding: 0; }
+    #indicators li { padding: .6rem; border-radius: .4rem; border: 1px solid currentColor; }
+    #indicators strong, #indicators span { display: block; }
+    .ok { color: #9bf4bb; background: #163927; }
+    .miss { color: #ffb1ac; background: #482522; }
+    .neutral, .muted { color: #bdcbd4; }
+    #history { list-style: none; margin: 0; padding: 0; }
+    #history li { display: flex; gap: .6rem; flex-wrap: wrap; align-items: center;
+                  justify-content: space-between; padding: .65rem 0;
+                  border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+    a { color: #a8d8ff; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div class="eyebrow">SEGURIDAD MINERA · CONTROL VISUAL</div>
+      <h1>MINING SAFE AI</h1>
+      <p>Inspección de equipos de protección personal (EPP), un estudiante a la vez.</p>
+    </header>
+
+    <section aria-labelledby="setup">
+      <h2 id="setup">Nueva inspección</h2>
+      <div class="grid">
+        <label>Clave publicable de Roboflow
+          <input id="key" type="password" placeholder="rf_…" autocomplete="off"
+                 autocapitalize="none" spellcheck="false">
+        </label>
+        <label>Nombre del estudiante
+          <input id="student" maxlength="100" autocomplete="off">
+        </label>
+      </div>
+      <div class="actions">
+        <button id="start" class="primary" type="button">Iniciar cámara trasera</button>
+        <button id="stop" type="button" disabled>Detener cámara</button>
+        <button id="save" type="button" disabled>Guardar inspección</button>
+      </div>
+      <label>O analizar una fotografía
+        <input id="photo" type="file" accept="image/*">
+      </label>
+      <p id="status" role="status">Ingrese la clave publicable y elija una cámara o una foto.</p>
+    </section>
+
+    <section aria-labelledby="result">
+      <h2 id="result">Resultado visual</h2>
+      <video id="video" playsinline muted autoplay aria-hidden="true"></video>
+      <canvas id="preview" width="640" height="360" aria-label="Evidencia con recuadros de detección"></canvas>
+      <p id="score">EPP detectado: —</p>
+      <ul id="indicators"></ul>
+      <p class="muted">«No detectado» no confirma ausencia. El puntaje mide categorías
+        visibles; no certifica el uso correcto ni autoriza el ingreso.</p>
+    </section>
+
+    <section aria-labelledby="history-title">
+      <h2 id="history-title">Historial local</h2>
+      <p class="muted">Últimas 50 inspecciones. Al guardar la número 51 se elimina la más antigua.
+        Exporte los informes antes de borrar los datos del navegador.</p>
+      <ol id="history"></ol>
+    </section>
+
+    <footer class="muted">
+      Modelo: <a href="https://universe.roboflow.com/apd-detection-kzt5m/ppe-detection-anyi0/model/3">PPE Detection v3</a>.
+      Umbral de demostración: 35 %.
+    </footer>
+  </main>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
