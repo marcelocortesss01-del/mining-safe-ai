@@ -7,7 +7,30 @@ const thresholds = {helmet:0.35, glove:0.20, glass:0.25, vest:0.35, boots:0.20};
 let auxiliary = null;
 let auxiliaryError = "";
 const AUX_MODEL = "ppe-vum8g";
-function statusSuffix() { return auxiliaryError ? " | V7: detector auxiliar no disponible: " + auxiliaryError : " | V7: dos modelos activos"; }
+function statusSuffix() { return auxiliaryError || auxiliary === null ? " | V7.1: auxiliar no disponible: " + (auxiliaryError || "sin iniciar") : " | V7.1: dos modelos activos"; }
+const aliases = {
+ helmet: ["helmet","helmets","hardhat","hard hat","hard hats","safety helmet","casco"],
+ glove: ["glove","gloves","safety glove","safety gloves","protective gloves","work gloves","hand gloves","guante","guantes"],
+ glass: ["glass","glasses","goggle","goggles","safety glasses","safety goggles","eye protection","lentes"],
+ vest: ["vest","vests","safety vest","reflective vest","high visibility vest","chaleco"],
+ boots: ["boot","boots","safety boot","safety boots","work boot","work boots","safety shoe","safety shoes","protective footwear","bototo","bototos","botas de seguridad"]
+};
+function canonical(raw) {
+ const name = String(raw ?? "").toLowerCase().trim().replace(/[_-]+/g," ").replace(/\s+/g," ");
+ return Object.keys(aliases).find(k => aliases[k].includes(name)) || null;
+}
+const diagnostic = document.createElement("details");
+diagnostic.open = true;
+const diagTitle = document.createElement("summary");
+diagTitle.textContent = "V7.1 - Diagnóstico de predicciones originales";
+const diagText = document.createElement("pre");
+diagText.style.cssText = "white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;max-height:240px;overflow:auto";
+diagnostic.append(diagTitle,diagText);
+function showRaw(main, extra) {
+ if (!diagnostic.isConnected) document.getElementById("status").after(diagnostic);
+ const lines = (name, list) => name + ": " + (list.length ? list.map(p => `${String(p.class ?? "sin etiqueta")} | ${Number.isFinite(p.confidence) ? Math.round(p.confidence*100)+"%" : "sin confianza"} | ${canonical(p.class) || "no asociada"}`).join("\n") : "sin predicciones devueltas");
+ diagText.textContent = lines("Principal",main)+"\n\n"+lines("Auxiliar",extra)+(auxiliaryError ? "\nError: "+auxiliaryError : "");
+}
 const LIMIT = 50;
 const PPE = [
   ["helmet", "Casco"],
@@ -83,7 +106,7 @@ function readKey() {
 }
 
 async function loadModel(key) {
-  if (worker !== null && key === workerKey) return;
+  if (worker !== null && auxiliary !== null && key === workerKey) return;
   message("V7: cargando modelo principal…");
   if (auxiliary !== null) { await engine.stopWorker(auxiliary); auxiliary = null; }
   if (worker !== null) { await engine.stopWorker(worker); worker = null; }
@@ -111,7 +134,7 @@ function drawDetections(predictions, capturedAt) {
   overlay.lineWidth = Math.max(2, width / 280);
 
   for (const p of predictions) {
-    const key = String(p.class ?? "").trim().toLowerCase();
+    const key = canonical(p.class);
     const label = labels.get(key);
     const { bbox, confidence } = p;
     if (!label || !bbox || !Number.isFinite(confidence)
@@ -142,6 +165,7 @@ function drawDetections(predictions, capturedAt) {
   latest = {
     capturedAt,
     thresholds: {...thresholds},
+    auxModel: auxiliary !== null && !auxiliaryError ? AUX_MODEL + "/2" : null,
     score: best.size * 20,
     items: PPE.map(([key, label]) => ({
       key, label, percent: best.has(key) ? Math.round(best.get(key) * 100) : null
@@ -168,20 +192,21 @@ async function analyze(source, token) {
     ]);
     if (token !== epoch) return;
     const combined = [...predictions];
+    let rawExtra = [];
     if (auxiliary !== null) {
       const second = await createImageBitmap(frame);
       try {
-        const extra = await engine.infer(auxiliary, second, [{scoreThreshold:0.35,iouThreshold:0.5,maxNumBoxes:50}]);
+        const extra = await engine.infer(auxiliary, second, [{scoreThreshold:0.20,iouThreshold:0.5,maxNumBoxes:50}]);
+        rawExtra = extra;
         for (const p of extra) {
-          const raw = String(p.class ?? "").trim().toLowerCase();
-          if (raw === "glove" || raw === "gloves") combined.push({...p,class:"glove"});
-          if (raw === "boots" || raw === "boot") combined.push({...p,class:"boots"});
+          const key = canonical(p.class);
+          if (key === "glove" || key === "boots") combined.push({...p,class:key});
         }
         auxiliaryError = "";
       } catch (error) { auxiliaryError = error.message || String(error); }
       finally { second.close(); }
     }
-    if (token === epoch) { drawDetections(combined, capturedAt); message("Análisis actualizado" + statusSuffix()); }
+    if (token === epoch) { showRaw(predictions, rawExtra); drawDetections(combined, capturedAt); message("Análisis actualizado" + statusSuffix()); }
   } finally {
     bitmap.close();
   }
@@ -361,7 +386,7 @@ function exportPDF(record) {
   doc.text(student, margin, 44);
   let y = 44 + student.length * 5;
   doc.text(`Captura: ${formatDate.format(new Date(record.capturedAt))}`, margin, y);
-  doc.text(`Modelo: ${MODEL}`, margin, y += 6);
+  doc.text(`Modelo: ${MODEL}${record.auxModel ? " + " + record.auxModel : ""}`, margin, y += 6);
   doc.text(record.thresholds ? "Umbrales: casco/chaleco 35%, lentes 25%, guantes/botas 20%" : "Umbral original: 35%", margin, y += 6);
   doc.text(`EPP detectado: ${record.score} % (${record.score / 20}/5)`, margin, y += 7);
 
