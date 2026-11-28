@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10171c">
+  <title>MINING SAFE AI | Inspección de EPP</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font: 16px/1.45 system-ui, sans-serif;
+      color: #edf3f7;
+      background: #10171c;
+      --yellow: #ffd166;
+      --panel: #18232b;
+      --border: #43535e;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { max-width: 58rem; margin: auto; padding: 1rem; }
+    header { border-left: .35rem solid var(--yellow); padding-left: 1rem; }
+    h1 { margin: .1rem 0; font-size: clamp(1.8rem, 6vw, 3rem); }
+    h2 { margin: 0 0 .7rem; }
+    .eyebrow { color: var(--yellow); letter-spacing: .12em; font-weight: 700; }
+    section { margin: 1rem 0; padding: 1rem; border: 1px solid var(--border);
+              border-radius: .75rem; background: var(--panel); }
+    .grid, .actions { display: flex; flex-wrap: wrap; gap: .65rem; }
+    .grid > label { flex: 1 1 15rem; }
+    label { display: block; }
+    input, button { font: inherit; min-height: 44px; }
+    input { width: 100%; margin: .25rem 0 .6rem; padding: .55rem;
+            border: 1px solid var(--border); border-radius: .4rem; }
+    button { padding: .5rem .85rem; border-radius: .4rem; cursor: pointer;
+             border: 1px solid var(--border); background: #293943; color: inherit; }
+    button.primary { background: var(--yellow); color: #151515; font-weight: 700; }
+    button:disabled { opacity: .5; cursor: default; }
+    #video { position: fixed; width: 1px; height: 1px; opacity: 0;
+             pointer-events: none; }
+    canvas { display: block; width: 100%; height: auto; background: #080c10;
+             border-radius: .4rem; }
+    #score { font-size: 1.25rem; font-weight: 700; margin: .8rem 0; }
+    #indicators { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+                  gap: .5rem; list-style: none; padding: 0; }
+    #indicators li { padding: .6rem; border-radius: .4rem; border: 1px solid currentColor; }
+    #indicators strong, #indicators span { display: block; }
+    .ok { color: #9bf4bb; background: #163927; }
+    .miss { color: #ffb1ac; background: #482522; }
+    .neutral, .muted { color: #bdcbd4; }
+    #history { list-style: none; margin: 0; padding: 0; }
+    #history li { display: flex; gap: .6rem; flex-wrap: wrap; align-items: center;
+                  justify-content: space-between; padding: .65rem 0;
+                  border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+    a { color: #a8d8ff; }
+  </style>
+  <script type="module" crossorigin src="./assets/index-knEEaKE2.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <div class="eyebrow">SEGURIDAD MINERA · CONTROL VISUAL</div>
+      <h1>MINING SAFE AI</h1>
+      <p>Inspección de equipos de protección personal (EPP), un estudiante a la vez.</p>
+    </header>
+
+    <section aria-labelledby="setup">
+      <h2 id="setup">Nueva inspección</h2>
+      <div class="grid">
+        <label>Clave publicable de Roboflow
+          <input id="key" type="password" placeholder="rf_…" autocomplete="off"
+                 autocapitalize="none" spellcheck="false">
+        </label>
+        <label>Nombre del estudiante
+          <input id="student" maxlength="100" autocomplete="off">
+        </label>
+      </div>
+      <div class="actions">
+        <button id="start" class="primary" type="button">Iniciar cámara trasera</button>
+        <button id="stop" type="button" disabled>Detener cámara</button>
+        <button id="save" type="button" disabled>Guardar inspección</button>
+      </div>
+      <label>O analizar una fotografía
+        <input id="photo" type="file" accept="image/*">
+      </label>
+      <p id="status" role="status">Ingrese la clave publicable y elija una cámara o una foto.</p>
+    </section>
+
+    <section aria-labelledby="result">
+      <h2 id="result">Resultado visual</h2>
+      <video id="video" playsinline muted autoplay aria-hidden="true"></video>
+      <canvas id="preview" width="640" height="360" aria-label="Evidencia con recuadros de detección"></canvas>
+      <p id="score">EPP detectado: —</p>
+      <ul id="indicators"></ul>
+      <p class="muted">«No detectado» no confirma ausencia. El puntaje mide categorías
+        visibles; no certifica el uso correcto ni autoriza el ingreso.</p>
+    </section>
+
+    <section aria-labelledby="history-title">
+      <h2 id="history-title">Historial local</h2>
+      <p class="muted">Últimas 50 inspecciones. Al guardar la número 51 se elimina la más antigua.
+        Exporte los informes antes de borrar los datos del navegador.</p>
+      <ol id="history"></ol>
+    </section>
+
+    <footer class="muted">
+      Modelo: <a href="https://universe.roboflow.com/apd-detection-kzt5m/ppe-detection-anyi0/model/3">PPE Detection v3</a>.
+      Umbral de demostración: 35 %.
+    </footer>
+  </main>
+</body>
+</html>
