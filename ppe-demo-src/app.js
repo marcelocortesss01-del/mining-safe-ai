@@ -7,7 +7,27 @@ const thresholds = {helmet:0.35, glove:0.20, glass:0.25, vest:0.35, boots:0.20};
 let auxiliary = null;
 let auxiliaryError = "";
 const AUX_MODEL = "ppe-vum8g";
-function statusSuffix() { return auxiliaryError || auxiliary === null ? " | V7.1: auxiliar no disponible: " + (auxiliaryError || "sin iniciar") : " | V7.1: dos modelos activos"; }
+let localSession, localError = "", localScores = [0,0];
+function statusSuffix() { return " | V8: Roboflow + YOLO " + (localError ? "no disponible: " + localError : localSession ? "activo" : "sin iniciar"); }
+async function localInfer(source) {
+ if (!localSession) {
+  if (!window.ort) await new Promise((resolve,reject)=>{const script=document.createElement("script");script.src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.js";script.onload=resolve;script.onerror=()=>reject(new Error("No se pudo cargar ONNX Runtime"));document.head.append(script);});
+  window.ort.env.wasm.numThreads=1;
+  window.ort.env.wasm.wasmPaths="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/";
+  localSession=await window.ort.InferenceSession.create(new URL("./best.onnx",document.baseURI).href,{executionProviders:["wasm"]});
+ }
+ const c=document.createElement("canvas");c.width=c.height=640;const ctx=c.getContext("2d",{willReadFrequently:true});
+ const W=source.width,H=source.height,r=Math.min(640/W,640/H),dx=(640-W*r)/2,dy=(640-H*r)/2;
+ ctx.fillStyle="#727272";ctx.fillRect(0,0,640,640);ctx.drawImage(source,dx,dy,W*r,H*r);
+ const rgba=ctx.getImageData(0,0,640,640).data,N=640*640,f=new Float32Array(N*3);
+ for(let i=0;i<N;i++){f[i]=rgba[i*4]/255;f[N+i]=rgba[i*4+1]/255;f[2*N+i]=rgba[i*4+2]/255;}
+ const out=await localSession.run({[localSession.inputNames[0]]:new window.ort.Tensor("float32",f,[1,3,640,640])});
+ const t=out[localSession.outputNames[0]],d=t.data,k=t.dims[2];if(t.dims[1]!==9)throw Error("Salida YOLO inesperada: "+t.dims);
+ const boxes=[];localScores=[0,0];
+ for(let i=0;i<k;i++){let cls=0,p=0;for(let j=0;j<5;j++){const v=d[(4+j)*k+i];if(v>p){p=v;cls=j;}}if(cls!==1&&cls!==4)continue;const idx=cls===1?0:1;localScores[idx]=Math.max(localScores[idx],p);if(p<0.20)continue;
+ const x=(d[i]-dx)/r,y=(d[k+i]-dy)/r,width=d[2*k+i]/r,height=d[3*k+i]/r;if(![x,y,width,height].every(Number.isFinite)||width<=0||height<=0)continue;boxes.push({class:cls===1?"glove":"boots",confidence:p,bbox:{x,y,width,height}});}
+ boxes.sort((a,b)=>b.confidence-a.confidence);const kept=[];for(const p of boxes){if(!kept.some(q=>q.class===p.class))kept.push(p);}return kept;
+}
 const aliases = {
  helmet: ["helmet","helmets","hardhat","hard hat","hard hats","safety helmet","casco"],
  glove: ["glove","gloves","safety glove","safety gloves","protective gloves","work gloves","hand gloves","guante","guantes"],
@@ -20,16 +40,17 @@ function canonical(raw) {
  return Object.keys(aliases).find(k => aliases[k].includes(name)) || null;
 }
 const diagnostic = document.createElement("details");
-diagnostic.open = true;
+diagnostic.open = false;
 const diagTitle = document.createElement("summary");
-diagTitle.textContent = "V7.1 - Diagnóstico de predicciones originales";
+diagTitle.textContent = "V8 - Diagnóstico de predicciones originales";
 const diagText = document.createElement("pre");
-diagText.style.cssText = "white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;max-height:240px;overflow:auto";
+diagText.style.cssText = "white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;height:180px;max-height:180px;overflow:auto;margin:8px 0;overflow-anchor:none";
 diagnostic.append(diagTitle,diagText);
 function showRaw(main, extra) {
  if (!diagnostic.isConnected) document.getElementById("status").after(diagnostic);
  const lines = (name, list) => name + ": " + (list.length ? list.map(p => `${String(p.class ?? "sin etiqueta")} | ${Number.isFinite(p.confidence) ? Math.round(p.confidence*100)+"%" : "sin confianza"} | ${canonical(p.class) || "no asociada"}`).join("\n") : "sin predicciones devueltas");
- diagText.textContent = lines("Principal",main)+"\n\n"+lines("Auxiliar",extra)+(auxiliaryError ? "\nError: "+auxiliaryError : "");
+ const next = lines("Principal",main)+"\n\n"+lines("YOLO local",extra)+" | máximos guantes/bototos: "+localScores.map(x=>Math.round(x*100)+"%").join(" / ")+(auxiliaryError ? "\nError: "+auxiliaryError : "");
+ if (diagText.textContent !== next) diagText.textContent = next;
 }
 const LIMIT = 50;
 const PPE = [
@@ -44,6 +65,10 @@ const $ = (id) => document.getElementById(id);
 const video = $("video");
 const preview = $("preview");
 const overlay = preview.getContext("2d");
+preview.style.cssText += ";width:100%;height:auto;aspect-ratio:16/9;object-fit:contain;overflow-anchor:none";
+document.documentElement.style.overflowAnchor = "none";
+$("status").style.minHeight = "3em";
+$("status").after(diagnostic);
 const frame = document.createElement("canvas");
 const frameCtx = frame.getContext("2d");
 const engine = new InferenceEngine();
@@ -61,7 +86,7 @@ let epoch = 0;
 let latest = null;
 
 function message(text) {
-  $("status").textContent = text;
+  if ($("status").textContent !== text) $("status").textContent = text;
 }
 
 function controls() {
@@ -113,9 +138,7 @@ async function loadModel(key) {
   worker = await engine.startWorker("ppe-detection-anyi0", 3, key);
   workerKey = key;
   auxiliaryError = "";
-  message("V7: cargando detector de guantes y calzado…");
-  try { auxiliary = await engine.startWorker(AUX_MODEL, 2, key); }
-  catch (error) { auxiliaryError = error.message || String(error); }
+
 }
 
 function drawDetections(predictions, capturedAt) {
@@ -165,7 +188,7 @@ function drawDetections(predictions, capturedAt) {
   latest = {
     capturedAt,
     thresholds: {...thresholds},
-    auxModel: auxiliary !== null && !auxiliaryError ? AUX_MODEL + "/2" : null,
+    auxModel: localSession && !localError ? "YOLO11n best.onnx" : null,
     score: best.size * 20,
     items: PPE.map(([key, label]) => ({
       key, label, percent: best.has(key) ? Math.round(best.get(key) * 100) : null
@@ -193,19 +216,7 @@ async function analyze(source, token) {
     if (token !== epoch) return;
     const combined = [...predictions];
     let rawExtra = [];
-    if (auxiliary !== null) {
-      const second = await createImageBitmap(frame);
-      try {
-        const extra = await engine.infer(auxiliary, second, [{scoreThreshold:0.20,iouThreshold:0.5,maxNumBoxes:50}]);
-        rawExtra = extra;
-        for (const p of extra) {
-          const key = canonical(p.class);
-          if (key === "glove" || key === "boots") combined.push({...p,class:key});
-        }
-        auxiliaryError = "";
-      } catch (error) { auxiliaryError = error.message || String(error); }
-      finally { second.close(); }
-    }
+    try { if (!localError || localSession) { rawExtra=await localInfer(frame); combined.push(...rawExtra); localError=""; } } catch(error) {localError=error.message || String(error);}
     if (token === epoch) { showRaw(predictions, rawExtra); drawDetections(combined, capturedAt); message("Análisis actualizado" + statusSuffix()); }
   } finally {
     bitmap.close();
