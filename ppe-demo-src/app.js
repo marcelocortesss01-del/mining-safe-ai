@@ -2,7 +2,9 @@ import { InferenceEngine } from "inferencejs";
 import { jsPDF } from "jspdf";
 
 const MODEL = "ppe-detection-anyi0/3";
-const THRESHOLD = 0.35;
+const THRESHOLD = 0.20;
+const thresholds = {helmet:0.35, glove:0.20, glass:0.25, vest:0.35, boots:0.20};
+let scanIndex = 0;
 const LIMIT = 50;
 const PPE = [
   ["helmet", "Casco"],
@@ -110,7 +112,7 @@ function drawDetections(predictions, capturedAt) {
     const label = labels.get(key);
     const { bbox, confidence } = p;
     if (!label || !bbox || !Number.isFinite(confidence)
-        || confidence < THRESHOLD || confidence > 1) continue;
+        || confidence < (thresholds[key] ?? 1) || confidence > 1) continue;
 
     const { x, y, width: w, height: h } = bbox;
     if (![x, y, w, h].every(Number.isFinite) || w <= 0 || h <= 0) continue;
@@ -136,6 +138,7 @@ function drawDetections(predictions, capturedAt) {
 
   latest = {
     capturedAt,
+    thresholds: {...thresholds},
     score: best.size * 20,
     items: PPE.map(([key, label]) => ({
       key, label, percent: best.has(key) ? Math.round(best.get(key) * 100) : null
@@ -160,7 +163,34 @@ async function analyze(source, token) {
     const predictions = await engine.infer(worker, bitmap, [
       { scoreThreshold: THRESHOLD, iouThreshold: 0.5, maxNumBoxes: 50 }
     ]);
-    if (token === epoch) drawDetections(predictions, capturedAt);
+    if (token !== epoch) return;
+    const combined = [...predictions];
+    const missing = () => ["glove", "boots"].some(key => !combined.some(p => String(p.class ?? "").trim().toLowerCase() === key && p.confidence >= thresholds[key]));
+    if (missing()) {
+      const W = frame.width, H = frame.height;
+      const cw = Math.round(W * 0.7), ch = Math.round(H * 0.7);
+      const regions = [[0,0],[W-cw,0],[0,H-ch],[W-cw,H-ch],[(W-cw)/2,(H-ch)/2]];
+      const selected = source === video ? [regions[scanIndex++ % regions.length]] : regions;
+      for (const [x,y] of selected) {
+        if (token !== epoch || !missing()) break;
+        const crop = document.createElement("canvas");
+        crop.width = Math.round(cw * 960 / Math.max(cw,ch));
+        crop.height = Math.round(ch * 960 / Math.max(cw,ch));
+        crop.getContext("2d").drawImage(frame,x,y,cw,ch,0,0,crop.width,crop.height);
+        const part = await createImageBitmap(crop);
+        try {
+          const extra = await engine.infer(worker,part,[{scoreThreshold:THRESHOLD,iouThreshold:0.5,maxNumBoxes:50}]);
+          for (const p of extra) {
+            const key = String(p.class ?? "").trim().toLowerCase();
+            if (!["glove","boots"].includes(key) || !p.bbox || p.confidence < thresholds[key]) continue;
+            if (combined.some(q => String(q.class ?? "").trim().toLowerCase() === key && q.confidence >= thresholds[key])) continue;
+            const b = p.bbox;
+            combined.push({...p,bbox:{x:x+b.x*cw/crop.width,y:y+b.y*ch/crop.height,width:b.width*cw/crop.width,height:b.height*ch/crop.height}});
+          }
+        } finally { part.close(); }
+      }
+    }
+    if (token === epoch) drawDetections(combined, capturedAt);
   } finally {
     bitmap.close();
   }
@@ -340,7 +370,8 @@ function exportPDF(record) {
   doc.text(student, margin, 44);
   let y = 44 + student.length * 5;
   doc.text(`Captura: ${formatDate.format(new Date(record.capturedAt))}`, margin, y);
-  doc.text(`Modelo: ${MODEL} · Umbral: 35 %`, margin, y += 6);
+  doc.text(`Modelo: ${MODEL}`, margin, y += 6);
+  doc.text(record.thresholds ? "Umbrales: casco/chaleco 35%, lentes 25%, guantes/botas 20%" : "Umbral original: 35%", margin, y += 6);
   doc.text(`EPP detectado: ${record.score} % (${record.score / 20}/5)`, margin, y += 7);
 
   y += 3;
