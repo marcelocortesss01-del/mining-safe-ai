@@ -1,1 +1,3 @@
-MINING SAFE AI V3. Subir todos los archivos a la raiz del repositorio existente. No borrar historial sin respaldo. Modelo incluido: anterior YOLO11n, no el nuevo entrenamiento. Para actualizar, sustituir best.onnx por exportacion YOLO detect 640, cinco clases en orden Casco, Guantes, Lentes, Chaleco, Bototos. Abrir conectado y probar modo avion. Diagnostico permite probar una foto con camara detenida. La deteccion no certifica uso correcto. No probado en iPhone.
+Descargar modelo separado: https://huggingface.co/constructelligence/construction-site-safety-hazards/resolve/main/buildvision-hazards-v0.3.onnx
+Subir junto con estos archivos. Modelo externo AGPL-3.0; fuente y detalles: https://huggingface.co/constructelligence/construction-site-safety-hazards
+No certificado para seguridad; verificar manualmente. No probado en iPhone.
