@@ -4,7 +4,10 @@ import { jsPDF } from "jspdf";
 const MODEL = "ppe-detection-anyi0/3";
 const THRESHOLD = 0.20;
 const thresholds = {helmet:0.35, glove:0.20, glass:0.25, vest:0.35, boots:0.20};
-let scanIndex = 0;
+let auxiliary = null;
+let auxiliaryError = "";
+const AUX_MODEL = "ppe-vum8g";
+function statusSuffix() { return auxiliaryError ? " | V7: detector auxiliar no disponible: " + auxiliaryError : " | V7: dos modelos activos"; }
 const LIMIT = 50;
 const PPE = [
   ["helmet", "Casco"],
@@ -81,15 +84,15 @@ function readKey() {
 
 async function loadModel(key) {
   if (worker !== null && key === workerKey) return;
-  message("Cargando modelo desde Roboflow…");
-  if (worker !== null) {
-    const previous = worker;
-    worker = null;
-    await engine.stopWorker(previous);
-  }
-  // Legacy alias: project slug + numeric version.
+  message("V7: cargando modelo principal…");
+  if (auxiliary !== null) { await engine.stopWorker(auxiliary); auxiliary = null; }
+  if (worker !== null) { await engine.stopWorker(worker); worker = null; }
   worker = await engine.startWorker("ppe-detection-anyi0", 3, key);
   workerKey = key;
+  auxiliaryError = "";
+  message("V7: cargando detector de guantes y calzado…");
+  try { auxiliary = await engine.startWorker(AUX_MODEL, 2, key); }
+  catch (error) { auxiliaryError = error.message || String(error); }
 }
 
 function drawDetections(predictions, capturedAt) {
@@ -165,32 +168,20 @@ async function analyze(source, token) {
     ]);
     if (token !== epoch) return;
     const combined = [...predictions];
-    const missing = () => ["glove", "boots"].some(key => !combined.some(p => String(p.class ?? "").trim().toLowerCase() === key && p.confidence >= thresholds[key]));
-    if (missing()) {
-      const W = frame.width, H = frame.height;
-      const cw = Math.round(W * 0.7), ch = Math.round(H * 0.7);
-      const regions = [[0,0],[W-cw,0],[0,H-ch],[W-cw,H-ch],[(W-cw)/2,(H-ch)/2]];
-      const selected = source === video ? [regions[scanIndex++ % regions.length]] : regions;
-      for (const [x,y] of selected) {
-        if (token !== epoch || !missing()) break;
-        const crop = document.createElement("canvas");
-        crop.width = Math.round(cw * 960 / Math.max(cw,ch));
-        crop.height = Math.round(ch * 960 / Math.max(cw,ch));
-        crop.getContext("2d").drawImage(frame,x,y,cw,ch,0,0,crop.width,crop.height);
-        const part = await createImageBitmap(crop);
-        try {
-          const extra = await engine.infer(worker,part,[{scoreThreshold:THRESHOLD,iouThreshold:0.5,maxNumBoxes:50}]);
-          for (const p of extra) {
-            const key = String(p.class ?? "").trim().toLowerCase();
-            if (!["glove","boots"].includes(key) || !p.bbox || p.confidence < thresholds[key]) continue;
-            if (combined.some(q => String(q.class ?? "").trim().toLowerCase() === key && q.confidence >= thresholds[key])) continue;
-            const b = p.bbox;
-            combined.push({...p,bbox:{x:x+b.x*cw/crop.width,y:y+b.y*ch/crop.height,width:b.width*cw/crop.width,height:b.height*ch/crop.height}});
-          }
-        } finally { part.close(); }
-      }
+    if (auxiliary !== null) {
+      const second = await createImageBitmap(frame);
+      try {
+        const extra = await engine.infer(auxiliary, second, [{scoreThreshold:0.35,iouThreshold:0.5,maxNumBoxes:50}]);
+        for (const p of extra) {
+          const raw = String(p.class ?? "").trim().toLowerCase();
+          if (raw === "glove" || raw === "gloves") combined.push({...p,class:"glove"});
+          if (raw === "boots" || raw === "boot") combined.push({...p,class:"boots"});
+        }
+        auxiliaryError = "";
+      } catch (error) { auxiliaryError = error.message || String(error); }
+      finally { second.close(); }
     }
-    if (token === epoch) drawDetections(combined, capturedAt);
+    if (token === epoch) { drawDetections(combined, capturedAt); message("Análisis actualizado" + statusSuffix()); }
   } finally {
     bitmap.close();
   }
@@ -258,7 +249,7 @@ $("start").onclick = async () => {
     await video.play();
     if (token !== epoch) return;
     await loadModel(key);
-    if (token === epoch) message("Cámara activa. Acerque el EPP pequeño a la lente.");
+    if (token === epoch) message("Cámara activa. Acerque el EPP pequeño a la lente." + statusSuffix());
   } catch (error) {
     if (token === epoch) {
       stopCamera();
@@ -293,7 +284,7 @@ $("photo").onchange = async (event) => {
     await loadModel(key);
     if (token !== epoch) return;
     await analyze(photo, token);
-    if (token === epoch) message("Fotografía analizada. Revise y guarde el resultado.");
+    if (token === epoch) message("Fotografía analizada. Revise y guarde el resultado." + statusSuffix());
   } catch (error) {
     if (token === epoch) {
       message(`No se pudo analizar la foto: ${error.message}. Si es HEIC, pruebe con JPG o PNG.`);
