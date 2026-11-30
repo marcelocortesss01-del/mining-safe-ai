@@ -1,1 +1,1 @@
-{"tfjsVersion":"1.7.4","tmVersion":"2.4.19","packageVersion":"0.8.4-alpha2","packageName":"@teachablemachine/image","timeStamp":"2026-11-28T08:45:02.848Z","userMetadata":{},"modelName":"tm-my-image-model","labels":["sin epp","bototos","guantes","lentes","casco","chaleco"],"imageSize":224}
+{"tfjsVersion":"1.7.4","tmVersion":"2.4.19","packageVersion":"0.8.4-alpha2","packageName":"@teachablemachine/image","timeStamp":"2026-11-30T20:40:48.189Z","userMetadata":{},"modelName":"tm-my-image-model","labels":["bototos","guantes","lentes","chaleco","casco","sin epp"],"imageSize":224}
